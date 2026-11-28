@@ -160,8 +160,8 @@ SQL_PARTIDAS = """
         ) AS SiguienteProceso
     FROM Partidas p
 """
-LIMITE_LISTADO = 200
-LIMITE_SUPERVISOR = 100
+LIMITE_LISTADO = 10
+LIMITE_SUPERVISOR = 10
 
 # -------------------------------
 # INICIO

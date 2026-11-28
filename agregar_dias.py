@@ -7,8 +7,8 @@ from openpyxl import load_workbook
 # DIAS QUE SE VAN A AGREGAR (ambos incluidos)
 # ============================================================
 
-FECHA_DESDE = "2026-11-10"
-FECHA_HASTA = "2026-11-11"
+FECHA_DESDE = "2026-11-17"
+FECHA_HASTA = "2026-11-25"
 
 # ============================================================
 # ARCHIVOS EXCEL, HOJAS Y TABLAS DE DESTINO (igual que migrar_excel.py)
@@ -22,8 +22,22 @@ FUENTES = [
         "columnas": [
             "Fecha", "MQ", "Operario", "Partida", "Rollos", "Peso",
             "Articulo", "Color", "CodColor", "HInicio", "HFin",
-            "Cliente", "Tiempo", "Observaciones"
-        ]
+            "Cliente", "Tiempo", "Observaciones"    
+        ],
+        "encabezados": {
+            "Fecha": ["FECHA"],
+            "MQ": ["MQ"],
+            "Operario": ["OPERARIO", "0PERARIO"],
+            "Partida": ["PARTIDA"],
+            "Rollos": ["ROLLOS"],
+            "Peso": ["PESO"],
+            "Color": ["COLOR"],
+            "HInicio": ["H. INICIO", "H INICIO"],
+            "HFin": ["H. FIN", "H FIN"],
+            "Cliente": ["CLIENTE"],
+            "Tiempo": ["TIEMPO"],
+            "Observaciones": ["OBSERVACIONES"],
+        }
     },
     {
         "archivo": r"C:\Users\crexs\OneDrive\Escritorio\migracion\prueba_respaldo.xlsx",
@@ -43,6 +57,7 @@ FUENTES = [
             "Fecha", "Partida", "Color", "Cod", "Cliente",
             "Articulo", "Rollos", "Kilos"
         ]
+        
     }
 ]
 
@@ -57,14 +72,52 @@ CADENA_CONEXION = (
 # ============================================================
 # LEER EL EXCEL Y QUEDARSE SOLO CON LOS DIAS PEDIDOS
 # ============================================================
-def leer_hoja(archivo, hoja, n_cols):
+ANCHO_MAX = 40   # columnas del Excel que se leen cuando se busca por encabezado
+
+def normalizar(texto):
+    return " ".join(str(texto).split()).upper() if texto is not None else ""
+
+def leer_hoja(archivo, hoja, columnas, encabezados=None):
     wb = load_workbook(archivo, read_only=True, data_only=True)
     ws = wb[hoja]
-    filas = ws.iter_rows(min_row=1, max_col=n_cols, values_only=True)
-    next(filas)  # salta el encabezado
-    datos = [["" if v is None else str(v) for v in f] for f in filas]
+
+    if encabezados is None:
+        # igual que antes: por posición
+        filas = ws.iter_rows(min_row=1, max_col=len(columnas), values_only=True)
+        next(filas)
+        datos = [["" if v is None else str(v) for v in f] for f in filas]
+        wb.close()
+        return pd.DataFrame(datos, columns=columnas)
+
+    # por nombre de encabezado
+    filas = ws.iter_rows(min_row=1, max_col=ANCHO_MAX, values_only=True)
+    cabecera = [normalizar(c) for c in next(filas)]
+
+    posicion = {}
+    for destino, nombres in encabezados.items():
+        idx = next((cabecera.index(normalizar(n)) for n in nombres
+                    if normalizar(n) in cabecera), None)
+        if idx is None:
+            wb.close()
+            raise ValueError(
+                f"No encontre en la hoja {hoja} el encabezado {nombres} "
+                f"(para {destino}). Encabezados que si hay: "
+                f"{[c for c in cabecera if c]}"
+            )
+        posicion[destino] = idx
+
+    datos = []
+    for f in filas:
+        fila = []
+        for destino in columnas:
+            if destino in posicion:
+                v = f[posicion[destino]]
+                fila.append("" if v is None else str(v))
+            else:
+                fila.append("")   # Articulo y CodColor: la hoja ya no los trae
+        datos.append(fila)
     wb.close()
-    return pd.DataFrame(datos, columns=list(range(n_cols)))
+    return pd.DataFrame(datos, columns=columnas)
 
 def preparar_datos(origen):
     archivo = origen["archivo"]
@@ -77,7 +130,7 @@ def preparar_datos(origen):
     if not os.path.isfile(archivo):
         raise FileNotFoundError(f"No se encuentra el archivo:\n{archivo}")
 
-    df = leer_hoja(archivo, hoja, len(columnas))
+    df = leer_hoja(archivo, hoja, columnas, origen.get("encabezados"))
 
     if df.shape[1] != len(columnas):
         raise ValueError(
@@ -163,8 +216,9 @@ def agregar():
             # para no duplicar filas.
             cursor.execute(
                 f"DELETE FROM dbo.[{tabla}] "
-                f"WHERE TRY_CONVERT(date, [Fecha]) >= ?",
-                FECHA_DESDE
+                f"WHERE TRY_CONVERT(date, [Fecha]) >= ? "
+                f"AND TRY_CONVERT(date, [Fecha]) <= ?",
+                FECHA_DESDE, FECHA_HASTA
             )
 
             nombres = ", ".join(f"[{c}]" for c in columnas)
